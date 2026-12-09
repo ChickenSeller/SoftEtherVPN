@@ -5,17 +5,25 @@
 // Mayaqua.c
 // Mayaqua Kernel program
 
-#include <GlobalConst.h>
+#include "Mayaqua.h"
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <wchar.h>
-#include <stdarg.h>
+#include "Encrypt.h"
+#include "FileIO.h"
+#include "GlobalConst.h"
+#include "Internat.h"
+#include "Memory.h"
+#include "Microsoft.h"
+#include "Network.h"
+#include "Object.h"
+#include "OS.h"
+#include "Secure.h"
+#include "Str.h"
+#include "Table.h"
+#include "Tick64.h"
+#include "Tracking.h"
+
 #include <locale.h>
-#include <time.h>
-#include <errno.h>
-#include <Mayaqua/Mayaqua.h>
+#include <stdlib.h>
 
 // Global variable
 bool g_memcheck;								// Enable memory check
@@ -23,7 +31,7 @@ bool g_debug;									// Debug mode
 UINT64 kernel_status[NUM_KERNEL_STATUS];		// Kernel state
 UINT64 kernel_status_max[NUM_KERNEL_STATUS];	// Kernel state (maximum value)
 LOCK *kernel_status_lock[NUM_KERNEL_STATUS];	// Kernel state lock
-BOOL kernel_status_inited = false;				// Kernel state initialization flag
+bool kernel_status_inited = false;				// Kernel state initialization flag
 bool g_little_endian = true;
 char *cmdline = NULL;							// Command line
 wchar_t *uni_cmdline = NULL;					// Unicode command line
@@ -56,6 +64,8 @@ void InitProcessCallOnce()
 	if (init_proc_once_flag == false)
 	{
 		init_proc_once_flag = true;
+
+		InitCanaryRand();
 
 #ifdef	OS_WIN32
 		MsInitProcessCallOnce();
@@ -475,6 +485,7 @@ void InitMayaqua(bool memcheck, bool debug, int argc, char **argv)
 		exit(0);
 	}
 
+
 	// RSA Check
 	if (RsaCheckEx() == false)
 	{
@@ -482,6 +493,7 @@ void InitMayaqua(bool memcheck, bool debug, int argc, char **argv)
 		Alert("OpenSSL Library Init Failed. (too old?)\nPlease install the latest version of OpenSSL.\n\n", "RsaCheck()");
 		exit(0);
 	}
+
 
 	// Initialization of HamCore file system
 	InitHamcore();
@@ -497,6 +509,10 @@ void InitMayaqua(bool memcheck, bool debug, int argc, char **argv)
 
 	// Check whether the executable file name of themselves is found
 	// (If not found, quit because this is started in strange path)
+#ifndef	__ANDROID__
+	// On Android there is no meaningful "executable file" for a GUI process;
+	// this check would always fail and _exit(0) in the middle of
+	// InitMayaqua().
 	GetExeNameW(tmp, sizeof(tmp));
 	if (IsFileExistsW(tmp) == false)
 	{
@@ -510,6 +526,7 @@ void InitMayaqua(bool memcheck, bool debug, int argc, char **argv)
 		AlertW(tmp2, NULL);
 		_exit(0);
 	}
+#endif	// __ANDROID__
 
 	CheckUnixTempDir();
 
@@ -521,6 +538,7 @@ void InitMayaqua(bool memcheck, bool debug, int argc, char **argv)
 
 	// Reading Private IP file
 	LoadPrivateIPFile();
+
 }
 
 // Release of Mayaqua library
@@ -609,14 +627,23 @@ void CheckUnixTempDir()
 	if (OS_IS_UNIX(GetOsInfo()->OsType))
 	{
 		char tmp[128], tmp2[64];
+		char tdir[MAX_SIZE];
 		UINT64 now = SystemTime64();
 		IO *o;
 
-		MakeDir("/tmp");
+		// GetEnv leaves tdir untouched when TMPDIR is unset; keep it initialised.
+		tdir[0] = 0;
+
+		if (GetEnv("TMPDIR", tdir, sizeof(tdir)) == false || IsEmptyStr(tdir))
+		{
+			StrCpy(tdir, sizeof(tdir), "/tmp");
+		}
+
+		MakeDir(tdir);
 
 		Format(tmp2, sizeof(tmp2), "%I64u", now);
 
-		Format(tmp, sizeof(tmp), "/tmp/.%s", tmp2);
+		Format(tmp, sizeof(tmp), "%s/.%s", tdir, tmp2);
 
 		o = FileCreate(tmp);
 		if (o == NULL)
@@ -624,7 +651,7 @@ void CheckUnixTempDir()
 			o = FileOpen(tmp, false);
 			if (o == NULL)
 			{
-				Print("Unable to use /tmp.\n\n");
+				Print("Unable to use %s.\n\n", tdir);
 				exit(0);
 			}
 		}
